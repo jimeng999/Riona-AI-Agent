@@ -37,7 +37,57 @@ import {
   createWebhook,
   listWebhooks,
   deleteWebhook,
-  getValidEvents,
+  getValid
+
+// Unified action log endpoint - merges IG and Twitter actions (bounty #155)
+router.get('/actions/unified', async (req: Request, res: Response) => {
+  try {
+    // Parse pagination params
+    const rawLimit = Number(req.query.limit);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 50;
+    const rawOffset = Number(req.query.offset);
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+
+    // Fetch both IG and Twitter actions
+    const [igResult, twitterResult] = await Promise.all([
+      listActionLogs({ limit: limit + offset, platform: 'instagram', sort: 'desc' }),
+      listActionLogs({ limit: limit + offset, platform: 'twitter', sort: 'desc' }),
+    ]);
+
+    // Merge and sort by createdAt descending
+    const allActions = [...igResult.actions, ...twitterResult.actions]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(offset, offset + limit);
+
+    // Normalize each action to consistent shape
+    const normalized = allActions.map((action) => ({
+      platform: action.platform,
+      action: action.action,
+      timestamp: action.createdAt,
+      status: action.status,
+      metadata: {
+        account: action.account,
+        username: action.username || null,
+        error: action.error || null,
+        details: action.details || {},
+      },
+    }));
+
+    return res.json({
+      actions: normalized,
+      pagination: {
+        total: igResult.pagination.total + twitterResult.pagination.total,
+        limit,
+        offset,
+        hasMore: (igResult.pagination.hasMore || twitterResult.pagination.hasMore),
+      },
+    });
+  } catch (error) {
+    logger.error('Unified action log error:', error);
+    return res.status(500).json({ error: 'Failed to load unified action logs' });
+  }
+});
+Events,
   isValidEvent,
   triggerWebhooks,
   updateWebhookStatus,
